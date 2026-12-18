@@ -21,6 +21,7 @@ typedef ID = Int;
 
 @:generic class PhysicsContainer<T> {
 	var container : hl.CArray<T>;
+	var empty : hl.CArray<T>;
 	var idToIndex : hl.NativeArray<Int>;
 	var indexToId : hl.NativeArray<ID>;
 	var freeIDs : hl.NativeArray<ID>;
@@ -32,6 +33,7 @@ typedef ID = Int;
 		this.cl = cl;
 		this.capacity = capacity;
 		container = hl.CArray.alloc(cl, capacity);
+		empty = hl.CArray.alloc(cl, 1);
 		idToIndex = new hl.NativeArray<Int>(capacity);
 		indexToId = new hl.NativeArray<ID>(capacity);
 		freeIDs = new hl.NativeArray<ID>(capacity);
@@ -99,6 +101,7 @@ typedef ID = Int;
 			idToIndex[idToRefresh] = oldIndex;
 			indexToId[oldIndex] = idToRefresh;
 		}
+		container.unsafeSet(index, empty[0]);
 		indexToId[index] = -1;
 	}
 
