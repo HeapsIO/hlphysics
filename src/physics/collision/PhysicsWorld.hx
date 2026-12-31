@@ -164,6 +164,7 @@ private class ShapeCastVisitor extends TreeVisitor {
 	var collector : ShapeCastCollector;
 	var world : PhysicsWorld;
 	var algoCtx : AlgorithmContext;
+	var vertical : Bool;
 	@:packed var ray : Ray;
 	@:packed var halfExtent : Vec3;
 	@:packed var aabb : AABB;
@@ -182,20 +183,31 @@ private class ShapeCastVisitor extends TreeVisitor {
 		this.ray.direction.load(shapeCast.direction);
 		this.ray.origin.load(aabb.getCenter());
 		this.halfExtent.load(aabb.getExtent().scaled(0.5));
+		vertical = ray.direction.x == 0 && ray.direction.y == 0 && ray.direction.z != 0;
+	}
+
+	inline function castAABB( b : AABB ) : Scalar {
+		if( !vertical ) {
+			var enlargeAABB = b.clone();
+			enlargeAABB.enlargeWithExtent(halfExtent);
+			return enlargeAABB.raycast(ray);
+		}
+		var o = ray.origin;
+		if( o.x < b.min.x - halfExtent.x || o.x > b.max.x + halfExtent.x || o.y < b.min.y - halfExtent.y || o.y > b.max.y + halfExtent.y )
+			return Math.SCALAR_MAX;
+		var t0 = (b.min.z - halfExtent.z - o.z) / ray.direction.z;
+		var t1 = (b.max.z + halfExtent.z - o.z) / ray.direction.z;
+		return Math.max(t0, t1) < 0.0 ? Math.SCALAR_MAX : Math.min(t0, t1);
 	}
 
 	public function visitNode( node : TreeNode ) : Bool {
-		var enlargeAABB = node.aabb.clone();
-		enlargeAABB.enlargeWithExtent(halfExtent);
-		return enlargeAABB.raycast(ray) < collector.curMaxFraction;
+		return castAABB(node.aabb) < collector.curMaxFraction;
 	}
 
 	public function visitBody( node : TreeNode ) : Bool {
-		var enlargeAABB = node.aabb.clone();
-		enlargeAABB.enlargeWithExtent(halfExtent);
 		var id = node.bodyID;
 		var body = world.getBody(id);
-		if ( body.filter(collisionMask) && enlargeAABB.raycast(ray) < collector.curMaxFraction ) {
+		if ( body.filter(collisionMask) && castAABB(node.aabb) < collector.curMaxFraction ) {
 			collector.onBody(id);
 			algoCtx.shapecast(shapeCast, body.shape, body.scale, body.transform, collector);
 			collector.onBodyEnd();
@@ -210,6 +222,7 @@ private class RayCastVisitor extends TreeVisitor {
 	var collector : RayCastCollector;
 	var collisionMask : Int;
 	var algoCtx : AlgorithmContext;
+	var vertical : Bool;
 	@:packed var hitResult : HitResult;
 
 	public function new() {
@@ -221,16 +234,28 @@ private class RayCastVisitor extends TreeVisitor {
 		this.world = world;
 		this.collector = collector;
 		this.collisionMask = collisionMask;
+		vertical = ray.direction.x == 0 && ray.direction.y == 0 && ray.direction.z != 0;
+	}
+
+	inline function rayAABB( aabb : AABB ) : Scalar {
+		if( !vertical )
+			return aabb.raycast(ray);
+		var o = ray.origin;
+		if( o.x < aabb.min.x || o.x > aabb.max.x || o.y < aabb.min.y || o.y > aabb.max.y )
+			return Math.SCALAR_MAX;
+		var t0 = (aabb.min.z - o.z) / ray.direction.z;
+		var t1 = (aabb.max.z - o.z) / ray.direction.z;
+		return Math.max(t0, t1) < 0.0 ? Math.SCALAR_MAX : Math.min(t0, t1);
 	}
 
 	public function visitNode( node : TreeNode ) : Bool {
-		return node.aabb.raycast(ray) < collector.curMaxFraction;
+		return rayAABB(node.aabb) < collector.curMaxFraction;
 	}
 
 	public function visitBody( node : TreeNode ) : Bool {
 		var id = node.bodyID;
 		var body = world.getBody(id);
-		if ( body.filter(collisionMask) && node.aabb.raycast(ray) < collector.curMaxFraction ) {
+		if ( body.filter(collisionMask) && rayAABB(node.aabb) < collector.curMaxFraction ) {
 			collector.onBody(id);
 			algoCtx.raycast(ray, body.shape, body.scale, body.transform, hitResult, collector);
 			collector.onBodyEnd();
