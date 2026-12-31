@@ -143,6 +143,110 @@ class AABBTree {
 		return nodeID;
 	}
 
+	function reserve( count : Int ) {
+		if( allocatedNodeCount - nodeCount >= count )
+			return;
+		var oldCount = allocatedNodeCount;
+		allocatedNodeCount = Math.imax(allocatedNodeCount * 2, nodeCount + count);
+		nodes.resize(allocatedNodeCount);
+		for( i in oldCount...allocatedNodeCount ) {
+			var n = nodes.pushEmpty();
+			n.nextID = i + 1;
+			n.height = -1;
+		}
+		nodes.get(allocatedNodeCount - 1).nextID = freeID;
+		freeID = oldCount;
+	}
+
+	public function addBodies( aabbs : Array<AABB>, ids : Array<BodyID>, outNodes : Array<Int> ) {
+		var count = aabbs.length;
+		outNodes.resize(count);
+		if( count == 0 )
+			return;
+		reserve(count * 2 - 1);
+		var order = new hl.Bytes(count * 4);
+		var centers = new hl.Bytes(count * 12);
+		for( i in 0...count ) {
+			var b = aabbs[i];
+			order.setI32(i * 4, i);
+			centers.setF32(i * 12, (b.min.x + b.max.x) * 0.5);
+			centers.setF32(i * 12 + 4, (b.min.y + b.max.y) * 0.5);
+			centers.setF32(i * 12 + 8, (b.min.z + b.max.z) * 0.5);
+		}
+		var root = buildGroup(order, centers, 0, count, aabbs, ids, outNodes);
+		insertSubTree(root);
+	}
+
+	function buildGroup( order : hl.Bytes, centers : hl.Bytes, start : Int, end : Int, aabbs : Array<AABB>, ids : Array<BodyID>, outNodes : Array<Int> ) : Int {
+		if( end - start == 1 ) {
+			var i = order.getI32(start * 4);
+			var id = allocNode();
+			var node = nodes.get(id);
+			var aabb = aabbs[i];
+			var gap = aabb.getExtent() * aabbInflate * 0.5;
+			node.aabb.min.load(aabb.min - gap);
+			node.aabb.max.load(aabb.max + gap);
+			node.bodyID = ids[i];
+			outNodes[i] = id;
+			return id;
+		}
+
+		var parentID = allocNode();
+
+		var minX = Math.SCALAR_MAX, minY = Math.SCALAR_MAX, minZ = Math.SCALAR_MAX;
+		var maxX = -Math.SCALAR_MAX, maxY = -Math.SCALAR_MAX, maxZ = -Math.SCALAR_MAX;
+		for( i in start...end ) {
+			var c = order.getI32(i * 4) * 12;
+			var x : Scalar = centers.getF32(c), y : Scalar = centers.getF32(c + 4), z : Scalar = centers.getF32(c + 8);
+			if( x < minX ) minX = x;
+			if( x > maxX ) maxX = x;
+			if( y < minY ) minY = y;
+			if( y > maxY ) maxY = y;
+			if( z < minZ ) minZ = z;
+			if( z > maxZ ) maxZ = z;
+		}
+		var ex = maxX - minX, ey = maxY - minY, ez = maxZ - minZ;
+		var axis = ex >= ey && ex >= ez ? 0 : (ey >= ez ? 1 : 2);
+
+		var mid = (start + end) >> 1;
+		inline function key( i : Int ) : Scalar return centers.getF32(order.getI32(i * 4) * 12 + axis * 4);
+		var lo = start, hi = end - 1;
+		while( lo < hi ) {
+			var pivot = key((lo + hi) >> 1);
+			var i = lo, j = hi;
+			while( i <= j ) {
+				while( key(i) < pivot ) i++;
+				while( key(j) > pivot ) j--;
+				if( i <= j ) {
+					var t = order.getI32(i * 4);
+					order.setI32(i * 4, order.getI32(j * 4));
+					order.setI32(j * 4, t);
+					i++;
+					j--;
+				}
+			}
+			if( mid <= j )
+				hi = j;
+			else if( mid >= i )
+				lo = i;
+			else
+				break;
+		}
+
+		var leftID = buildGroup(order, centers, start, mid, aabbs, ids, outNodes);
+		var rightID = buildGroup(order, centers, mid, end, aabbs, ids, outNodes);
+		var parent = nodes.get(parentID);
+		var left = nodes.get(leftID);
+		var right = nodes.get(rightID);
+		parent.leftChild = leftID;
+		parent.rightChild = rightID;
+		parent.aabb.mergeTwo(left.aabb, right.aabb);
+		parent.height = Math.imax(left.height, right.height) + 1;
+		left.nextID = parentID;
+		right.nextID = parentID;
+		return parentID;
+	}
+
 	public function removeBody( nodeID : Int ) {
 		Assert.t(nodeID >= 0 && nodeID < allocatedNodeCount);
 		Assert.t(nodes.get(nodeID).isLeaf());
@@ -378,6 +482,104 @@ class AABBTree {
 		}
 
 		Assert.t(nodes.get(nodeID).isLeaf());
+	}
+
+	function insertSubTree( nodeID : Int ) {
+		if( rootID == TreeNode.NULL_TREE_NODE ) {
+			rootID = nodeID;
+			nodes.get(rootID).nextID = TreeNode.NULL_TREE_NODE;
+			return;
+		}
+
+		var newNodeAABB = nodes.get(nodeID).aabb.clone();
+		var curID = rootID;
+		while( !nodes.get(curID).isLeaf() ) {
+			var curNode = nodes.get(curID);
+			var leftChild = curNode.leftChild;
+			var rightChild = curNode.rightChild;
+
+			var volumeAABB = curNode.aabb.getVolume();
+			var mergedAABBs = new AABB(new Vec3(), new Vec3());
+			mergedAABBs.mergeTwo(curNode.aabb, newNodeAABB);
+			var mergeVolume = mergedAABBs.getVolume();
+
+			var costS = 2.0 * mergeVolume;
+			var costI = 2.0 * (mergeVolume - volumeAABB);
+
+			var costLeft : Scalar;
+			var leftNode = nodes.get(leftChild);
+			var currentAndLeftAABB = new AABB(new Vec3(), new Vec3());
+			currentAndLeftAABB.mergeTwo(newNodeAABB, leftNode.aabb);
+			if( leftNode.isLeaf() )
+				costLeft = currentAndLeftAABB.getVolume() + costI;
+			else
+				costLeft = costI + currentAndLeftAABB.getVolume() - leftNode.aabb.getVolume();
+
+			var costRight : Scalar;
+			var rightNode = nodes.get(rightChild);
+			var currentAndRightAABB = new AABB(new Vec3(), new Vec3());
+			currentAndRightAABB.mergeTwo(newNodeAABB, rightNode.aabb);
+			if( rightNode.isLeaf() )
+				costRight = currentAndRightAABB.getVolume() + costI;
+			else
+				costRight = costI + currentAndRightAABB.getVolume() - rightNode.aabb.getVolume();
+
+			if( costS < costLeft && costS < costRight )
+				break;
+
+			curID = costLeft < costRight ? leftChild : rightChild;
+		}
+
+		var siblingNodeID = curID;
+		var newParentNodeID = allocNode();
+		var newParentNode = nodes.get(newParentNodeID);
+		var siblingNode = nodes.get(siblingNodeID);
+		var node = nodes.get(nodeID);
+		var oldParentNodeID = siblingNode.nextID;
+
+		newParentNode.nextID = oldParentNodeID;
+		newParentNode.leftChild = siblingNodeID;
+		newParentNode.rightChild = nodeID;
+		siblingNode.nextID = newParentNodeID;
+		node.nextID = newParentNodeID;
+		if( oldParentNodeID != TreeNode.NULL_TREE_NODE ) {
+			var oldParentNode = nodes.get(oldParentNodeID);
+			if( oldParentNode.leftChild == siblingNodeID )
+				oldParentNode.leftChild = newParentNodeID;
+			else
+				oldParentNode.rightChild = newParentNodeID;
+		} else
+			rootID = newParentNodeID;
+
+		curID = newParentNodeID;
+		while( curID != TreeNode.NULL_TREE_NODE ) {
+			refreshNode(curID);
+			curID = rebalanceSubTree(curID);
+			curID = nodes.get(curID).nextID;
+		}
+	}
+
+	inline function refreshNode( nodeID : Int ) {
+		var node = nodes.get(nodeID);
+		var left = nodes.get(node.leftChild);
+		var right = nodes.get(node.rightChild);
+		node.height = Math.imax(left.height, right.height) + 1;
+		node.aabb.mergeTwo(left.aabb, right.aabb);
+	}
+
+	/**
+		Unlike a single `balanceSubTreeAtNode`, also fixes imbalances greater than 2, such as
+		the one left by inserting a whole subtree. Heights below `nodeID` must be up to date.
+	**/
+	function rebalanceSubTree( nodeID : Int ) : Int {
+		while( true ) {
+			var topID = balanceSubTreeAtNode(nodeID);
+			if( topID == nodeID )
+				return nodeID;
+			rebalanceSubTree(nodeID);
+			refreshNode(topID);
+			nodeID = topID;
+		}
 	}
 
 	function removeLeafNode( nodeID : Int ) {

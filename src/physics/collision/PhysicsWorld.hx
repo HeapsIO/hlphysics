@@ -319,7 +319,7 @@ class PhysicsWorld {
 	public function new( initialCapacity : Int, profiler : Profiler = null ) {
 		this.profiler = profiler;
 		bodies = new PhysicsContainer(Body, initialCapacity);
-		tree = new AABBTree(0.);
+		tree = new AABBTree(0., initialCapacity * 2);
 		AsyncWorker.acquire();
 		initWorkerData();
 	}
@@ -333,6 +333,28 @@ class PhysicsWorld {
 		var shape = body.shape;
 		AsyncWorker.run(() -> shape.buildLater());
 		return id;
+	}
+
+	public function addBodies( toAdd : Array<Body>, out : Array<BodyID> ) {
+		var aabbs = [];
+		var ids = [];
+		for( b in toAdd ) {
+			var id = bodies.create();
+			var body = bodies.get(id);
+			body.load(b);
+			aabbs.push(body.getWorldBounds());
+			ids.push(id);
+		}
+		var nodeIDs = [];
+		tree.addBodies(aabbs, ids, nodeIDs);
+		var shapes = [];
+		for( i in 0...ids.length ) {
+			var body = bodies.get(ids[i]);
+			body.nodeID = nodeIDs[i];
+			shapes.push(body.shape);
+			out.push(ids[i]);
+		}
+		AsyncWorker.run(() -> for( s in shapes ) s.buildLater());
 	}
 
 	public inline function getBody( id : BodyID ) {
