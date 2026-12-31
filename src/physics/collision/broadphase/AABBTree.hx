@@ -46,6 +46,7 @@ class AABBTree {
 	var allocatedNodeCount : Int;
 	var nodeCount : Int;
 	var aabbInflate : Scalar;
+	public var grid2d(default, null) : Grid2d;
 
 	public function new( aabbInflate : Scalar, initSize : Int = 16 ) {
 		this.aabbInflate = aabbInflate;
@@ -72,10 +73,20 @@ class AABBTree {
 		lastNode.nextID = TreeNode.NULL_TREE_NODE;
 		lastNode.height = -1;
 		freeID = 0;
+		grid2d?.clear();
 	}
 
 	public function reset( initSize : Int = 16 ) {
 		init(initSize);
+	}
+
+	public function enableGrid2d( cellSize : Float ) {
+		grid2d = new Grid2d(cellSize);
+		for( i in 0...allocatedNodeCount ) {
+			var n = nodes.get(i);
+			if( n.isLeaf() )
+				grid2d.add(n.aabb);
+		}
 	}
 
 	public inline function addBody(aabb : AABB, id : BodyID ) : Int {
@@ -134,6 +145,7 @@ class AABBTree {
 		var node = nodes.get(nodeID);
 		node.aabb.min.load(aabb.min - gap);
 		node.aabb.max.load(aabb.max + gap);
+		grid2d?.add(node.aabb);
 
 		node.height = 0;
 
@@ -186,6 +198,7 @@ class AABBTree {
 			var gap = aabb.getExtent() * aabbInflate * 0.5;
 			node.aabb.min.load(aabb.min - gap);
 			node.aabb.max.load(aabb.max + gap);
+			grid2d?.add(node.aabb);
 			node.bodyID = ids[i];
 			outNodes[i] = id;
 			return id;
@@ -250,6 +263,7 @@ class AABBTree {
 	public function removeBody( nodeID : Int ) {
 		Assert.t(nodeID >= 0 && nodeID < allocatedNodeCount);
 		Assert.t(nodes.get(nodeID).isLeaf());
+		grid2d?.remove(nodes.get(nodeID).aabb);
 		removeLeafNode(nodeID);
 		releaseNode(nodeID);
 	}
@@ -265,10 +279,12 @@ class AABBTree {
 		removeLeafNode(nodeID);
 
 		var node = nodes.get(nodeID);
+		grid2d?.remove(node.aabb);
 		node.aabb = aabb;
 		var gap = aabb.getExtent() * aabbInflate * 0.5;
 		node.aabb.min.load(aabb.min - gap);
 		node.aabb.max.load(aabb.max + gap);
+		grid2d?.add(node.aabb);
 
 		Assert.t(nodes.get(nodeID).aabb.containsAABB(aabb));
 

@@ -361,6 +361,15 @@ class PhysicsWorld {
 		return bodies.get(id);
 	}
 
+	public function enableGrid2d( cellSize : Float ) {
+		tree.enableGrid2d(cellSize);
+	}
+
+	public inline function columnMayHaveBodies( minX : Float, minY : Float, minZ : Float, maxX : Float, maxY : Float, maxZ : Float ) {
+		var g = tree.grid2d;
+		return g == null || g.mayOverlap(minX, minY, minZ, maxX, maxY, maxZ);
+	}
+
 	public inline function removeBody( id : BodyID ) {
 		var body = bodies.get(id);
 		tree.removeBody(body.nodeID);
