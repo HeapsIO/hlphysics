@@ -1,5 +1,7 @@
 package physics.collision.broadphase;
 
+import physics.collision.broadphase.Broadphase.IBroadphase;
+
 #if heaps
 private class DebugVisitor extends TreeVisitor {
 	public var root : h3d.scene.Object;
@@ -39,7 +41,7 @@ private class DebugVisitor extends TreeVisitor {
 }
 #end
 
-class AABBTree {
+class AABBTree implements IBroadphase {
 	var nodes : StaticArray<TreeNode>;
 	var rootID : Int;
 	var freeID : Int;

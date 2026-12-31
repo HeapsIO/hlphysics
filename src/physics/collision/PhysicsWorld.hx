@@ -27,6 +27,11 @@ private class BroadphaseVisitor extends TreeVisitor {
 			processPair(b1, body.bodyID, workerID);
 		return true;
 	}
+
+	override public function getQuery( q : BroadphaseQuery ) {
+		q.setAABB(aabb);
+		return true;
+	}
 }
 
 private class WorkerData {
@@ -84,6 +89,11 @@ private class CollideVisitor extends TreeVisitor {
 		}
 		return collector.curWantsMoreHits;
 	}
+
+	override public function getQuery( q : BroadphaseQuery ) {
+		q.setAABB(shapeAABB);
+		return true;
+	}
 }
 
 private class FrustumOverlapVisitor extends TreeVisitor {
@@ -96,6 +106,7 @@ private class FrustumOverlapVisitor extends TreeVisitor {
 	var collector : CollideCollector;
 	var planes : StaticArray<Plane>;
 	@:packed var emptyVec : Vec3;
+	@:packed var frustumAABB : AABB;
 
 	public function new() {
 		algoCtx = new AlgorithmContext();
@@ -113,6 +124,9 @@ private class FrustumOverlapVisitor extends TreeVisitor {
 		this.collisionMask = collisionMask;
 		collector.init(Math.SCALAR_MAX, AnyPerBody);
 		frustum.getPlanes(scale, transform, planes);
+		frustum.getLocalBoundsToBuffer(frustumAABB);
+		frustumAABB.scale(scale);
+		frustumAABB.transform(transform);
 	}
 
 	public inline function iterResult( callback : BodyID -> Bool ) {
@@ -154,6 +168,11 @@ private class FrustumOverlapVisitor extends TreeVisitor {
 			algoCtx.collide(frustum, body.shape, scale, body.scale, transform, body.transform, collector);
 			collector.onBodyEnd();
 		}
+		return true;
+	}
+
+	override public function getQuery( q : BroadphaseQuery ) {
+		q.setAABB(frustumAABB);
 		return true;
 	}
 }
@@ -214,6 +233,11 @@ private class ShapeCastVisitor extends TreeVisitor {
 		}
 		return collector.curWantsMoreHits;
 	}
+
+	override public function getQuery( q : BroadphaseQuery ) {
+		q.setRay(ray.origin, ray.direction, collector.curMaxFraction, halfExtent.x, halfExtent.y, halfExtent.z);
+		return true;
+	}
 }
 
 private class RayCastVisitor extends TreeVisitor {
@@ -262,11 +286,16 @@ private class RayCastVisitor extends TreeVisitor {
 		}
 		return collector.curWantsMoreHits;
 	}
+
+	override public function getQuery( q : BroadphaseQuery ) {
+		q.setRay(ray.origin, ray.direction, collector.curMaxFraction, 0, 0, 0);
+		return true;
+	}
 }
 
 class PhysicsWorld {
 	var bodies : PhysicsContainer<Body>;
-	var tree : AABBTree;
+	var tree : Broadphase;
 	var jobSystem : JobSystem;
 	var disposed = false;
 
@@ -319,7 +348,7 @@ class PhysicsWorld {
 	public function new( initialCapacity : Int, profiler : Profiler = null ) {
 		this.profiler = profiler;
 		bodies = new PhysicsContainer(Body, initialCapacity);
-		tree = new AABBTree(0., initialCapacity * 2);
+		tree = new Broadphase(0., initialCapacity * 2);
 		AsyncWorker.acquire();
 		initWorkerData();
 	}
